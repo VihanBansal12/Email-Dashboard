@@ -254,7 +254,7 @@ export default function Dashboard() {
               </div>
             </div>
             <div className="flex items-center gap-3">
-              <div className="bg-white bg-opacity-20 rounded-full px-3 py-1 text-sm font-semibold">
+              <div className="bg-white bg-opacity-20 rounded-full px-3 py-1 text-black font-semibold">
                 {totalEmailCount}
               </div>
               <div className="text-2xl font-light">
