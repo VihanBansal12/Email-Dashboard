@@ -30,7 +30,7 @@ interface StorageState {
 }
 
 export default function Dashboard() {
-  const [data, setData] = useState<EmailsData>({ newMails: [], olderMails: [], discardMails: [], nextPageToken: null });
+  const [, setData] = useState<EmailsData>({ newMails: [], olderMails: [], discardMails: [], nextPageToken: null });
   const [allLoadedEmails, setAllLoadedEmails] = useState<EmailsData>({ newMails: [], olderMails: [], discardMails: [], nextPageToken: null });
   const [allLoadedRawEmails, setAllLoadedRawEmails] = useState<Email[]>([]);
   const [moveState, setMoveState] = useState<MoveState>({});
@@ -66,6 +66,14 @@ export default function Dashboard() {
   const extractEmail = (fromString: string): string => {
     const emailMatch = fromString.match(/<(.+?)>/);
     return emailMatch ? emailMatch[1] : fromString;
+  };
+
+  const extractName = (fromString: string): string => {
+    const nameMatch = fromString.match(/^(.+?)\s*</);
+    if (nameMatch) {
+      return nameMatch[1].replace(/['"]/g, '').trim();
+    }
+    return '';
   };
 
   const reCategorize = () => {
@@ -177,20 +185,21 @@ export default function Dashboard() {
         email.from.toLowerCase().includes(filter.toLowerCase())
       );
 
-  const getUniqueEmailAddresses = (emails: Email[], section: 'newMails' | 'olderMails' | 'discardMails'): Array<{email: string, ids: string[]}> => {
+  const getUniqueEmailAddresses = (emails: Email[], section: 'newMails' | 'olderMails' | 'discardMails'): Array<{name: string, email: string, ids: string[]}> => {
     const filtered = filteredEmails(emails, section);
-    const emailMap = new Map<string, string[]>();
+    const emailMap = new Map<string, {name: string, ids: string[]}>();
     
     filtered.forEach(email => {
       const emailAddress = extractEmail(email.from);
+      const name = extractName(email.from);
       if (!emailMap.has(emailAddress)) {
-        emailMap.set(emailAddress, []);
+        emailMap.set(emailAddress, { name: name || emailAddress, ids: [] });
       }
-      emailMap.get(emailAddress)!.push(email.id);
+      emailMap.get(emailAddress)!.ids.push(email.id);
     });
     
     return Array.from(emailMap.entries())
-      .map(([email, ids]) => ({ email, ids }))
+      .map(([email, data]) => ({ name: data.name, email, ids: data.ids }))
       .sort((a, b) => a.email.localeCompare(b.email));
   };
 
@@ -222,6 +231,38 @@ export default function Dashboard() {
     });
   };
 
+  const exportToCSV = (emails: Email[], sectionKey: 'newMails' | 'olderMails' | 'discardMails') => {
+    const uniqueEmails = getUniqueEmailAddresses(emails, sectionKey);
+    
+    // Create CSV header
+    const csvHeader = 'S.No.,Name,Email Address,Email Count,Section\n';
+    
+    // Create CSV rows
+    const csvRows = uniqueEmails.map(({ name, email, ids }, index) => {
+      const escapedName = `"${(name || '-').replace(/"/g, '""')}"`;
+      const escapedEmail = `"${email.replace(/"/g, '""')}"`;
+      const sectionName = sectionKey === 'newMails' ? 'New Mails' : sectionKey === 'olderMails' ? 'Older Mails' : 'Discarded Mails';
+      return `${index + 1},${escapedName},${escapedEmail},${ids.length},"${sectionName}"`;
+    }).join('\n');
+    
+    const csvContent = csvHeader + csvRows;
+    
+    // Create blob and download
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const link = document.createElement('a');
+    const url = URL.createObjectURL(blob);
+    
+    const sectionName = sectionKey === 'newMails' ? 'new-mails' : sectionKey === 'olderMails' ? 'older-mails' : 'discarded-mails';
+    const timestamp = new Date().toISOString().split('T')[0];
+    
+    link.setAttribute('href', url);
+    link.setAttribute('download', `${sectionName}-${timestamp}.csv`);
+    link.style.visibility = 'hidden';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
   const renderSection = (title: string, emails: Email[], sectionKey: 'newMails' | 'olderMails' | 'discardMails', expanded: boolean, setExpanded: (e: boolean) => void) => {
     const uniqueEmails = getUniqueEmailAddresses(emails, sectionKey);
     const totalEmailCount = filteredEmails(emails, sectionKey).length;
@@ -232,12 +273,6 @@ export default function Dashboard() {
       newMails: 'from-emerald-500 to-teal-600',
       olderMails: 'from-amber-500 to-orange-600',
       discardMails: 'from-rose-500 to-red-600'
-    };
-
-    const borderColors = {
-      newMails: 'border-emerald-400',
-      olderMails: 'border-amber-400',
-      discardMails: 'border-rose-400'
     };
 
     return (
@@ -254,6 +289,19 @@ export default function Dashboard() {
               </div>
             </div>
             <div className="flex items-center gap-3">
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  exportToCSV(emails, sectionKey);
+                }}
+                className="bg-green-400 bg-opacity-20 hover:bg-opacity-30 text-white font-semibold py-2 px-4 rounded-lg shadow-sm transition-all duration-200 flex items-center gap-2"
+                title="Export to CSV"
+              >
+                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                </svg>
+                Export CSV
+              </button>
               <div className="bg-white bg-opacity-20 rounded-full px-3 py-1 text-black font-semibold">
                 {totalEmailCount}
               </div>
@@ -264,79 +312,86 @@ export default function Dashboard() {
           </div>
         </div>
         <div className={`overflow-hidden transition-all duration-500 ease-in-out ${expanded ? 'max-h-[10000px] opacity-100' : 'max-h-0 opacity-0'}`}>
-          <div className="mt-2 bg-white rounded-lg shadow-sm border border-gray-200 p-4">
+          <div className="mt-2 bg-white rounded-lg shadow-sm border border-gray-200 overflow-hidden">
             {uniqueEmails.length === 0 ? (
               <p className="text-gray-500 italic text-center py-8">No email addresses match the filter.</p>
             ) : (
-              <div className="space-y-2">
-                {uniqueEmails.map(({ email, ids }, index) => (
-                  <div 
-                    key={index} 
-                    className={`p-4 border-l-4 ${borderColors[sectionKey]} bg-gradient-to-r from-gray-50 to-white rounded-r-lg hover:shadow-md transition-all duration-150`}
-                  >
-                    <div className="flex items-start gap-3">
-                      <span className="text-xs font-bold text-gray-400 pt-1.5 min-w-[28px]">#{index + 1}</span>
-                      <div className="flex-1">
-                        <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3">
-                          <div className="flex-1">
-                            <div className="font-semibold text-gray-900 break-all">{email}</div>
-                            <div className="flex items-center gap-2 mt-1">
-                              <span className="text-xs text-gray-500 bg-gray-100 px-2 py-0.5 rounded-full">
-                                {ids.length} email{ids.length > 1 ? 's' : ''}
+              <div className="overflow-x-auto">
+                <table className="w-full">
+                  <thead className="bg-gray-50 border-b-2 border-gray-200">
+                    <tr>
+                      <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">S.No.</th>
+                      <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">Name</th>
+                      <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">Email Address</th>
+                      <th className="px-4 py-3 text-center text-xs font-semibold text-gray-600 uppercase tracking-wider">Email Count</th>
+                      <th className="px-4 py-3 text-center text-xs font-semibold text-gray-600 uppercase tracking-wider">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-200">
+                    {uniqueEmails.map(({ name, email, ids }, index) => {
+                      const today = new Date().toLocaleDateString();
+                      const hasTodayEmail = ids.some(id => {
+                        const emailObj = allLoadedRawEmails.find(e => e.id === id);
+                        return emailObj?.date === today;
+                      });
+
+                      return (
+                        <tr key={index} className="hover:bg-gray-50 transition-colors">
+                          <td className="px-4 py-3 text-sm text-gray-600 font-medium">{index + 1}</td>
+                          <td className="px-4 py-3 text-sm text-gray-900 font-medium">
+                            {name || '-'}
+                          </td>
+                          <td className="px-4 py-3 text-sm text-gray-700 break-all">{email}</td>
+                          <td className="px-4 py-3 text-center">
+                            <div className="flex items-center justify-center gap-2">
+                              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-100 text-blue-800">
+                                {ids.length}
                               </span>
-                              {(() => {
-                                const today = new Date().toLocaleDateString();
-                                const hasTodayEmail = ids.some(id => {
-                                  const emailObj = allLoadedRawEmails.find(e => e.id === id);
-                                  return emailObj?.date === today;
-                                });
-                                if (hasTodayEmail) {
-                                  return (
-                                    <span className="bg-blue-500 text-white text-[10px] px-2 py-0.5 rounded-full font-semibold animate-pulse">
-                                      Today
-                                    </span>
-                                  );
-                                }
-                                return null;
-                              })()}
+                              {hasTodayEmail && (
+                                <span className="inline-flex items-center bg-blue-500 text-white text-[10px] px-2 py-0.5 rounded-full font-semibold animate-pulse">
+                                  Today
+                                </span>
+                              )}
                             </div>
-                          </div>
-                          <div className="flex flex-wrap gap-2">
-                            <button
-                              onClick={() => moveAllEmailsFromAddress(ids, sectionKey, 'newMails')}
-                              className="bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-medium py-1.5 px-3 rounded-md shadow-sm transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-                              disabled={sectionKey === 'newMails'}
-                            >
-                              New
-                            </button>
-                            <button
-                              onClick={() => moveAllEmailsFromAddress(ids, sectionKey, 'olderMails')}
-                              className="bg-amber-500 hover:bg-amber-600 text-white text-xs font-medium py-1.5 px-3 rounded-md shadow-sm transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-                              disabled={sectionKey === 'olderMails'}
-                            >
-                              Older
-                            </button>
-                            <button
-                              onClick={() => moveAllEmailsFromAddress(ids, sectionKey, 'discardMails')}
-                              className="bg-rose-500 hover:bg-rose-600 text-white text-xs font-medium py-1.5 px-3 rounded-md shadow-sm transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-                              disabled={sectionKey === 'discardMails'}
-                            >
-                              Discard
-                            </button>
-                            {isDiscardSection && (
+                          </td>
+                          <td className="px-4 py-3">
+                            <div className="flex items-center justify-center gap-2 flex-wrap">
                               <button
-                                onClick={() => deleteAllEmailsFromAddress(ids)}
-                                className="bg-gray-700 hover:bg-gray-800 text-white text-xs font-medium py-1.5 px-3 rounded-md shadow-sm transition-colors"
+                                onClick={() => moveAllEmailsFromAddress(ids, sectionKey, 'newMails')}
+                                className="bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-medium py-1.5 px-3 rounded-md shadow-sm transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                                disabled={sectionKey === 'newMails'}
                               >
-                                Delete
+                                New
                               </button>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                ))}
+                              <button
+                                onClick={() => moveAllEmailsFromAddress(ids, sectionKey, 'olderMails')}
+                                className="bg-amber-500 hover:bg-amber-600 text-white text-xs font-medium py-1.5 px-3 rounded-md shadow-sm transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                                disabled={sectionKey === 'olderMails'}
+                              >
+                                Older
+                              </button>
+                              <button
+                                onClick={() => moveAllEmailsFromAddress(ids, sectionKey, 'discardMails')}
+                                className="bg-rose-500 hover:bg-rose-600 text-white text-xs font-medium py-1.5 px-3 rounded-md shadow-sm transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                                disabled={sectionKey === 'discardMails'}
+                              >
+                                Discard
+                              </button>
+                              {isDiscardSection && (
+                                <button
+                                  onClick={() => deleteAllEmailsFromAddress(ids)}
+                                  className="bg-gray-700 hover:bg-gray-800 text-white text-xs font-medium py-1.5 px-3 rounded-md shadow-sm transition-colors"
+                                >
+                                  Delete
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
               </div>
             )}
           </div>
@@ -362,7 +417,7 @@ export default function Dashboard() {
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-blue-50 via-indigo-50 to-purple-50">
-      <div className="max-w-5xl mx-auto px-4 py-8">
+      <div className="max-w-7xl mx-auto px-4 py-8">
         <div className="bg-white rounded-xl shadow-lg p-6 mb-6">
           <h1 className="text-4xl font-bold bg-gradient-to-r from-blue-600 to-purple-600 bg-clip-text text-transparent mb-6">
             Email Dashboard
